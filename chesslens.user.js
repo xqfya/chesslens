@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChessLens (Analysis)
 // @namespace    chesslens
-// @version      1.1.3
+// @version      1.1.4
 // @description  Local Stockfish best-move overlay for chess.com and Lichess analysis/review/study/bot pages. No live PvP assistance.
 // @author       ChessLens
 // @match        https://www.chess.com/*
