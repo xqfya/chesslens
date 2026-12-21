@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChessLens (Analysis)
 // @namespace    chesslens
-// @version      1.1.0
+// @version      1.1.2
 // @description  Local Stockfish best-move overlay for chess.com and Lichess analysis/review/study/bot pages. No live PvP assistance.
 // @author       ChessLens
 // @match        https://www.chess.com/*
@@ -77,7 +77,7 @@
   if (!isAllowedPage()) return;
 
   // ----------------------------- storage -----------------------------------
-  const DEFAULTS = { depth: 16, movetime: 1500, showSecondary: false, enabled: true };
+  const DEFAULTS = { depth: 16, movetime: 1500, showSecondary: false, enabled: true, scale: 1 };
   function loadSettings() {
     try {
       const raw = typeof GM_getValue === 'function' ? GM_getValue('chesslens_settings', null) : localStorage.getItem('chesslens_settings');
@@ -87,6 +87,7 @@
         movetime: clamp(Number(obj.movetime ?? DEFAULTS.movetime), 300, 4000),
         showSecondary: !!obj.showSecondary,
         enabled: obj.enabled !== false,
+        scale: clamp(Number(obj.scale ?? DEFAULTS.scale), 0.5, 1.6),
       };
     } catch { return { ...DEFAULTS }; }
   }
@@ -672,8 +673,8 @@
       :host{all:initial}
       .cl-wrap{position:fixed;top:0;left:0;width:0;height:0;pointer-events:none;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#e7ecef}
       .cl-arrows{position:fixed;top:0;left:0;width:0;height:0;pointer-events:none;overflow:visible}
-      .cl-panel{position:fixed;top:16px;right:16px;width:290px;background:rgba(28,30,33,.96);border:1px solid rgba(255,255,255,.12);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35);pointer-events:auto;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
-      .cl-head{display:flex;align-items:center;gap:8px;padding:10px 10px 8px 12px;cursor:move;user-select:none;border-bottom:1px solid rgba(255,255,255,.08)}
+      .cl-panel{position:fixed;top:16px;right:16px;width:290px;background:rgba(28,30,33,.96);border:1px solid rgba(255,255,255,.12);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35);pointer-events:auto;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transform-origin:top right;touch-action:none}
+      .cl-head{display:flex;align-items:center;gap:8px;padding:10px 10px 8px 12px;cursor:move;user-select:none;border-bottom:1px solid rgba(255,255,255,.08);touch-action:none}
       .cl-dot{width:9px;height:9px;border-radius:50%;background:#9aa3ad;flex:0 0 auto}
       .cl-dot[data-s="ok"]{background:#4ade80;box-shadow:0 0 0 3px rgba(74,222,128,.15)}
       .cl-dot[data-s="work"]{background:#fbbf24;box-shadow:0 0 0 3px rgba(251,191,36,.15)}
@@ -890,6 +891,18 @@
   secondaryCheck.checked = settings.showSecondary;
   depthVal.textContent = String(settings.depth);
   timeVal.textContent = (settings.movetime / 1000).toFixed(1) + 's';
+
+  function applyScale() {
+    const s = clamp(Number(settings.scale || 1), 0.5, 1.6);
+    settings.scale = s;
+    panel.style.transform = `scale(${s})`;
+    panel.style.transformOrigin = 'top left';
+  }
+  // Default to slightly smaller UI on phones.
+  if (!settings.scale || settings.scale === 1) {
+    if (window.innerWidth && window.innerWidth < 520) { settings.scale = 0.82; }
+  }
+  applyScale();
 
   function setStatus(s, msg) {
     state.status = s;
@@ -1157,7 +1170,7 @@
   timeRange.addEventListener('change', () => { state.lastAnalyzedFen = null; tick(); });
   secondaryCheck.addEventListener('change', () => { settings.showSecondary = !!secondaryCheck.checked; saveSettings(settings); state.lastAnalyzedFen = null; tick(); });
 
-  // drag panel
+  // drag panel (mouse + touch via pointer events)
   (() => {
     const head = wrap.querySelector('.cl-head');
     let dragging = null;
@@ -1168,14 +1181,50 @@
       panel.style.right = 'auto';
       panel.style.left = rect.left + 'px';
       panel.style.top = rect.top + 'px';
-      head.setPointerCapture(e.pointerId);
+      panel.style.transformOrigin = 'top left';
+      try { head.setPointerCapture(e.pointerId); } catch {}
+      e.preventDefault();
     });
     head.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      panel.style.left = Math.max(0, e.clientX - dragging.dx) + 'px';
-      panel.style.top = Math.max(0, e.clientY - dragging.dy) + 'px';
+      const x = Math.min(window.innerWidth - 60, Math.max(0, e.clientX - dragging.dx));
+      const y = Math.min(window.innerHeight - 60, Math.max(0, e.clientY - dragging.dy));
+      panel.style.left = x + 'px';
+      panel.style.top = y + 'px';
     });
     head.addEventListener('pointerup', () => { dragging = null; });
+    head.addEventListener('pointercancel', () => { dragging = null; });
+  })();
+
+  // Pinch to scale panel (mobile)
+  (() => {
+    let pinch = null;
+    function dist(t1, t2) {
+      const dx = t1.clientX - t2.clientX;
+      const dy = t1.clientY - t2.clientY;
+      return Math.hypot(dx, dy);
+    }
+    panel.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) {
+        pinch = { d: dist(e.touches[0], e.touches[1]), scale: Number(settings.scale || 1) };
+      }
+    }, { passive: true });
+    panel.addEventListener('touchmove', (e) => {
+      if (!pinch || e.touches.length !== 2) return;
+      const d = dist(e.touches[0], e.touches[1]);
+      if (!d || !pinch.d) return;
+      const next = clamp(pinch.scale * (d / pinch.d), 0.5, 1.6);
+      settings.scale = next;
+      applyScale();
+      e.preventDefault();
+    }, { passive: false });
+    panel.addEventListener('touchend', (e) => {
+      if (pinch && e.touches.length < 2) {
+        pinch = null;
+        saveSettings(settings);
+      }
+    }, { passive: true });
+    panel.addEventListener('touchcancel', () => { pinch = null; }, { passive: true });
   })();
 
   window.addEventListener('keydown', (e) => {
