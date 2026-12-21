@@ -23,8 +23,11 @@
 
   // ----------------------------- config ------------------------------------
   // Stockfish engine (single-file JS build). Loaded once over HTTPS.
-  // You can change this to another Stockfish.js build if you prefer.
-  const ENGINE_URL = 'https://cdn.jsdelivr.net/npm/stockfish@16.0.0/src/stockfish-nnue-16-single.js';
+  // Default is a single JS file (no separate .wasm) for maximum compatibility
+  // on iPhone Userscripts / Safari. You can swap to a stronger build if desired.
+  const ENGINE_URL = 'https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js';
+  // Alternative (stronger, but needs separate .wasm fetch):
+  // const ENGINE_URL = 'https://cdn.jsdelivr.net/npm/stockfish@16.0.0/src/stockfish-nnue-16-single.js';
 
   // Pages where this overlay is allowed to run.
   // Live person-vs-person games are intentionally excluded.
@@ -95,6 +98,30 @@
     } catch {}
   }
   let settings = loadSettings();
+
+  // ----------------------------- network helper ----------------------------
+  function fetchText(url) {
+    // Prefer GM_xmlhttpRequest (works in Userscripts/Tampermonkey and can bypass CORS).
+    if (typeof GM_xmlhttpRequest === 'function') {
+      return new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+          method: 'GET',
+          url,
+          responseType: 'text',
+          onload: (r) => {
+            if (r.status >= 200 && r.status < 300 && r.responseText) resolve(r.responseText);
+            else reject(new Error('HTTP ' + r.status + ' loading engine'));
+          },
+          onerror: () => reject(new Error('Network error loading engine')),
+          ontimeout: () => reject(new Error('Timeout loading engine')),
+        });
+      });
+    }
+    return fetch(url, { cache: 'force-cache' }).then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' loading engine');
+      return r.text();
+    });
+  }
 
   // ----------------------------- utils -------------------------------------
   const FILES = 'abcdefgh';
@@ -477,19 +504,41 @@
 
     async _boot() {
       this._killWorker();
-      const blob = new Blob([`self.window=self; importScripts(${JSON.stringify(ENGINE_URL)});`], { type: 'application/javascript' });
+      const base = ENGINE_URL.replace(/[^/]+$/, '');
+
+      // Fetch engine source so we can run it inside a blob worker (avoids CDN importScripts/CSP issues).
+      let engineSource = null;
+      try { engineSource = await fetchText(ENGINE_URL); } catch (e) {
+        // fallback: we'll try importScripts directly
+        engineSource = null;
+      }
+
+      const prefix = `
+        self.window = self;
+        self.Module = self.Module || {};
+        self.Module.locateFile = function(path, prefix) {
+          if (/\\.wasm$/i.test(path)) return ${JSON.stringify(base)} + path;
+          return (prefix || '') + path;
+        };
+        self.Module.mainScriptUrlOrBlob = ${JSON.stringify(ENGINE_URL)};
+      `;
+      const workerSource = engineSource
+        ? (prefix + "\n" + engineSource)
+        : (prefix + "\nimportScripts(" + JSON.stringify(ENGINE_URL) + ");");
+
+      const blob = new Blob([workerSource], { type: 'application/javascript' });
       const url = URL.createObjectURL(blob);
       let w;
       try {
         w = new Worker(url);
       } catch (e) {
         URL.revokeObjectURL(url);
-        throw new Error('Could not start Stockfish worker. ' + (e && e.message ? e.message : e));
+        throw new Error('Could not start Stockfish worker. ' + (e && e.message ? e.message : e) + '. On some sites CSP blocks blob workers.');
       }
       this.worker = w;
       w.onmessage = (e) => this._onMessage(typeof e.data === 'string' ? e.data : '');
       w.onerror = (e) => {
-        const msg = (e && e.message) ? e.message : 'Stockfish worker error';
+        const msg = (e && e.message) ? e.message : 'Stockfish worker error (CSP/network block)';
         this.emit({ type: 'error', error: msg });
         if (this.current) { const c = this.current; this.current = null; c.reject(new Error(msg)); }
         this.ready = false;
@@ -1162,4 +1211,5 @@
   setInterval(tick, 350);
   tick();
 })();
+
 
