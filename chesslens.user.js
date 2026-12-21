@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChessLens (Analysis)
 // @namespace    chesslens
-// @version      1.1.2
+// @version      1.1.3
 // @description  Local Stockfish best-move overlay for chess.com and Lichess analysis/review/study/bot pages. No live PvP assistance.
 // @author       ChessLens
 // @match        https://www.chess.com/*
@@ -741,8 +741,11 @@
           <label class="cl-field">Max think time <b class="cl-time-val"></b>
             <input type="range" class="cl-time-range" min="300" max="4000" step="100">
           </label>
+          <label class="cl-field">Panel size <b class="cl-scale-val"></b>
+            <input type="range" class="cl-scale-range" min="50" max="140" step="5">
+          </label>
           <label class="cl-check"><input type="checkbox" class="cl-secondary-check"><span>Show 2nd/3rd best arrows</span></label>
-          <div class="cl-hint">Analysis only (no live PvP). Runs locally in your browser. Alt+Shift+L hides/shows.</div>
+          <div class="cl-hint">Drag the top bar to move the panel. Use Panel size to make it smaller/larger. Analysis only (no live PvP).</div>
         </div>
       </section>
       <button class="cl-pill cl-hidden" data-act="restore"><span>♞ ChessLens</span><b class="cl-pill-eval"></b></button>
@@ -883,6 +886,8 @@
   const timeRange = wrap.querySelector('.cl-time-range');
   const timeVal = wrap.querySelector('.cl-time-val');
   const secondaryCheck = wrap.querySelector('.cl-secondary-check');
+  const scaleRange = wrap.querySelector('.cl-scale-range');
+  const scaleVal = wrap.querySelector('.cl-scale-val');
   const pillEval = wrap.querySelector('.cl-pill-eval');
 
   siteEl.textContent = siteLabel();
@@ -891,16 +896,15 @@
   secondaryCheck.checked = settings.showSecondary;
   depthVal.textContent = String(settings.depth);
   timeVal.textContent = (settings.movetime / 1000).toFixed(1) + 's';
+  scaleRange.value = String(Math.round((settings.scale || 1) * 100));
+  scaleVal.textContent = Math.round((settings.scale || 1) * 100) + '%';
 
   function applyScale() {
     const s = clamp(Number(settings.scale || 1), 0.5, 1.6);
     settings.scale = s;
-    panel.style.transform = `scale(${s})`;
-    panel.style.transformOrigin = 'top left';
-  }
-  // Default to slightly smaller UI on phones.
-  if (!settings.scale || settings.scale === 1) {
-    if (window.innerWidth && window.innerWidth < 520) { settings.scale = 0.82; }
+    panel.style.transform = s === 1 ? '' : `scale(${s})`;
+    // If user dragged panel (left is set), scale from top-left; otherwise from top-right.
+    panel.style.transformOrigin = panel.style.left ? 'top left' : 'top right';
   }
   applyScale();
 
@@ -1169,6 +1173,12 @@
   timeRange.addEventListener('input', () => { settings.movetime = clamp(Number(timeRange.value)||1500,300,4000); timeVal.textContent = (settings.movetime/1000).toFixed(1)+'s'; saveSettings(settings); });
   timeRange.addEventListener('change', () => { state.lastAnalyzedFen = null; tick(); });
   secondaryCheck.addEventListener('change', () => { settings.showSecondary = !!secondaryCheck.checked; saveSettings(settings); state.lastAnalyzedFen = null; tick(); });
+  scaleRange.addEventListener('input', () => {
+    settings.scale = clamp(Number(scaleRange.value) / 100, 0.5, 1.4);
+    scaleVal.textContent = Math.round(settings.scale * 100) + '%';
+    applyScale();
+  });
+  scaleRange.addEventListener('change', () => { saveSettings(settings); });
 
   // drag panel (mouse + touch via pointer events)
   (() => {
@@ -1194,37 +1204,6 @@
     });
     head.addEventListener('pointerup', () => { dragging = null; });
     head.addEventListener('pointercancel', () => { dragging = null; });
-  })();
-
-  // Pinch to scale panel (mobile)
-  (() => {
-    let pinch = null;
-    function dist(t1, t2) {
-      const dx = t1.clientX - t2.clientX;
-      const dy = t1.clientY - t2.clientY;
-      return Math.hypot(dx, dy);
-    }
-    panel.addEventListener('touchstart', (e) => {
-      if (e.touches.length === 2) {
-        pinch = { d: dist(e.touches[0], e.touches[1]), scale: Number(settings.scale || 1) };
-      }
-    }, { passive: true });
-    panel.addEventListener('touchmove', (e) => {
-      if (!pinch || e.touches.length !== 2) return;
-      const d = dist(e.touches[0], e.touches[1]);
-      if (!d || !pinch.d) return;
-      const next = clamp(pinch.scale * (d / pinch.d), 0.5, 1.6);
-      settings.scale = next;
-      applyScale();
-      e.preventDefault();
-    }, { passive: false });
-    panel.addEventListener('touchend', (e) => {
-      if (pinch && e.touches.length < 2) {
-        pinch = null;
-        saveSettings(settings);
-      }
-    }, { passive: true });
-    panel.addEventListener('touchcancel', () => { pinch = null; }, { passive: true });
   })();
 
   window.addEventListener('keydown', (e) => {
