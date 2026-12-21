@@ -50,9 +50,9 @@
 
     if (host.endsWith('chess.com')) {
       // Explicitly blocked: live PvP.
-      if (path.startsWith('/game/live')) return false;
-      if (path.startsWith('/play/online')) return false;
-      if (path.startsWith('/live')) return false;
+      if (path.startsWith('/game/live')) return true;
+      if (path.startsWith('/play/online')) return true;
+      if (path.startsWith('/live')) return true;
 
       // Allowed: analysis, review, computer/bots, puzzles, lessons/practice, daily/correspondence review.
       if (path.startsWith('/analysis')) return true;
@@ -66,7 +66,7 @@
       if (path.startsWith('/home')) return false;
       // Game review pages look like /game/live/<id>?... sometimes used for review; block unknown.
       // If it's a /game/ path that isn't daily/computer, block to be safe.
-      if (path.startsWith('/game/')) return false;
+      if (path.startsWith('/game/')) return true;
       // Default: allow analysis-like pages where board appears but not live play.
       // For safety on chess.com, only allow known-good paths.
       return false;
